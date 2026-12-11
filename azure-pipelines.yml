@@ -1,0 +1,24 @@
+trigger:
+  branches:
+    include:
+      - master
+
+pool:
+  vmImage: ubuntu-latest
+
+variables:
+  containerRegistryServiceConnection: transit9os-acr
+  imageRepository: paperclip
+  dockerfilePath: $(Build.SourcesDirectory)/Dockerfile
+
+steps:
+  - task: Docker@2
+    displayName: Build and push paperclip image
+    inputs:
+      command: buildAndPush
+      repository: $(imageRepository)
+      dockerfile: $(dockerfilePath)
+      containerRegistry: $(containerRegistryServiceConnection)
+      tags: |
+        $(Build.SourceVersion)
+        latest
