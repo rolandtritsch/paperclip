@@ -4,6 +4,7 @@ import { isIP } from "node:net";
 import { betterAuth, type Auth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { toNodeHandler } from "better-auth/node";
+import { genericOAuth, microsoftEntraId } from "better-auth/plugins/generic-oauth";
 import type { Db } from "@paperclipai/db";
 import {
   authAccounts,
@@ -278,6 +279,24 @@ export function resolveWorkspaceHandoffIdentity(
   };
 }
 
+/**
+ * Reads the Microsoft Entra ID app registration credentials Terraform injects
+ * (see OS.Infrastructure's entra-id.tf). Returns undefined when any piece is
+ * missing so deployments without an Entra ID app registration keep working
+ * with email/password only.
+ */
+export function resolveEntraIdOAuthConfig(env: NodeJS.ProcessEnv = process.env): {
+  clientId: string;
+  clientSecret: string;
+  tenantId: string;
+} | undefined {
+  const clientId = env.PAPERCLIP_ENTRA_CLIENT_ID?.trim();
+  const clientSecret = env.PAPERCLIP_ENTRA_CLIENT_SECRET?.trim();
+  const tenantId = env.PAPERCLIP_ENTRA_TENANT_ID?.trim();
+  if (!clientId || !clientSecret || !tenantId) return undefined;
+  return { clientId, clientSecret, tenantId };
+}
+
 export function createBetterAuthInstance(db: Db, config: Config, trustedOrigins: string[]): BetterAuthInstance {
   const baseUrl = config.authBaseUrlMode === "explicit" ? config.authPublicBaseUrl : undefined;
   const publicUrl = process.env.PAPERCLIP_PUBLIC_URL?.trim() || baseUrl;
@@ -296,6 +315,7 @@ export function createBetterAuthInstance(db: Db, config: Config, trustedOrigins:
     authPublicBaseUrl: config.authPublicBaseUrl,
     publicUrl,
   });
+  const entraIdOAuthConfig = resolveEntraIdOAuthConfig();
 
   const authConfig = {
     baseURL: baseUrl,
@@ -335,12 +355,17 @@ export function createBetterAuthInstance(db: Db, config: Config, trustedOrigins:
       override: process.env.PAPERCLIP_AUTH_RATE_LIMIT_ENABLED,
     }),
     advanced: buildBetterAuthAdvancedOptions({ disableSecureCookies }),
-    // Registered only for a managed workspace instance: the plugin is what makes
-    // `Open workspace` password-independent, and a control-plane instance that
-    // was never handed a workspace key must not expose the exchange at all.
-    ...(resolveWorkspaceHandoffIdentity(config)
-      ? {
-          plugins: [
+    plugins: [
+      // Only registered when an Entra ID app registration is configured
+      // (PAPERCLIP_ENTRA_*), so deployments without one keep email/password-only.
+      ...(entraIdOAuthConfig
+        ? [genericOAuth({ config: [microsoftEntraId(entraIdOAuthConfig)] })]
+        : []),
+      // Registered only for a managed workspace instance: the plugin is what makes
+      // `Open workspace` password-independent, and a control-plane instance that
+      // was never handed a workspace key must not expose the exchange at all.
+      ...(resolveWorkspaceHandoffIdentity(config)
+        ? [
             workspaceLoginHandoffPlugin({
               db,
               // Re-resolved per exchange so a hot restart cannot keep validating
@@ -354,9 +379,9 @@ export function createBetterAuthInstance(db: Db, config: Config, trustedOrigins:
                   origin: null,
                 },
             }),
-          ],
-        }
-      : {}),
+          ]
+        : []),
+    ],
   };
 
   if (!baseUrl) {
