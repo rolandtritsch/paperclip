@@ -1,7 +1,14 @@
-trigger:
-  branches:
-    include:
-      - master
+# Disabled: the Microsoft-hosted ubuntu-latest agent's ~10GB disk can't fit
+# this image's export step (confirmed via build runs 375, 376, 379 -- see
+# commit history around 2026-12-12 for the diagnosis). Builds are done
+# locally with ./scripts/docker-build-acr.sh --push until that's resolved
+# (bigger/paid agent pool, or shrinking the image). Re-enable by restoring
+# the branch trigger below.
+trigger: none
+# trigger:
+#   branches:
+#     include:
+#       - master
 
 pool:
   vmImage: ubuntu-latest
