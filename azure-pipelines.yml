@@ -8,8 +8,6 @@ pool:
 
 variables:
   containerRegistryServiceConnection: transit9os-acr
-  imageRepository: paperclip
-  dockerfilePath: $(Build.SourcesDirectory)/Dockerfile
 
 steps:
   - bash: |
@@ -24,16 +22,12 @@ steps:
     displayName: Free disk space on the agent
 
   - task: Docker@2
-    displayName: Build and push paperclip image
+    displayName: Log in to ACR
     inputs:
-      command: buildAndPush
-      repository: $(imageRepository)
-      dockerfile: $(dockerfilePath)
+      command: login
       containerRegistry: $(containerRegistryServiceConnection)
-      # Self-hosted deployments use the `production` target, not the default
-      # last stage (`cloud`), which additionally builds cloud-only sandbox
-      # provider plugins this deployment doesn't need (see Dockerfile).
-      arguments: --target production
-      tags: |
-        $(Build.SourceVersion)
-        latest
+
+  # Shared with local builds (see the script) so the tag a developer gets
+  # running this by hand always matches what the pipeline publishes.
+  - bash: ./scripts/docker-build-acr.sh --push
+    displayName: Build and push paperclip image
