@@ -97,6 +97,8 @@ export type HealthStatus = {
   /** This local board opens only through a sign-in link from `paperclipai open`. */
   localOperatorSignInRequired?: boolean;
   hostedGoogleAiLoginSupported?: boolean;
+  /** Whether PAPERCLIP_ENTRA_* is configured, so the login page can offer "Sign in with Microsoft". */
+  entraIdSsoEnabled?: boolean;
   authReady?: boolean;
   bootstrapStatus?: "ready" | "bootstrap_pending";
   bootstrapInviteActive?: boolean;

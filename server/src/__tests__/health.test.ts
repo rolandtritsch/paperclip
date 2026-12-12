@@ -604,6 +604,7 @@ describe("GET /health", () => {
       deploymentExposure: "public",
       localAiLoginSupported: false,
       hostedGoogleAiLoginSupported: true,
+      entraIdSsoEnabled: false,
       commit: testServerInfo.git.fullSha,
       bootstrapStatus: "ready",
       bootstrapInviteActive: false,
@@ -663,11 +664,27 @@ describe("GET /health", () => {
       deploymentExposure: "public",
       localAiLoginSupported: false,
       hostedGoogleAiLoginSupported: true,
+      entraIdSsoEnabled: false,
       commit: testServerInfo.git.fullSha,
       bootstrapStatus: "ready",
       bootstrapInviteActive: false,
     });
     expect(res.body.serverInfo).toBeUndefined();
+  });
+
+  it("reports entraIdSsoEnabled true only when all PAPERCLIP_ENTRA_* vars are set", async () => {
+    const db = {
+      execute: vi.fn().mockResolvedValue([{ "?column?": 1 }]),
+    } as unknown as Db;
+    const app = createApp(db);
+
+    vi.stubEnv("PAPERCLIP_ENTRA_CLIENT_ID", "client-id");
+    vi.stubEnv("PAPERCLIP_ENTRA_CLIENT_SECRET", "client-secret");
+    vi.stubEnv("PAPERCLIP_ENTRA_TENANT_ID", "tenant-id");
+    expect((await request(app).get("/health")).body.entraIdSsoEnabled).toBe(true);
+
+    vi.stubEnv("PAPERCLIP_ENTRA_TENANT_ID", "");
+    expect((await request(app).get("/health")).body.entraIdSsoEnabled).toBe(false);
   });
 
   it("redacts detailed metadata when authenticated mode is reached without auth middleware", async () => {
@@ -703,6 +720,7 @@ describe("GET /health", () => {
       deploymentExposure: "public",
       localAiLoginSupported: false,
       hostedGoogleAiLoginSupported: true,
+      entraIdSsoEnabled: false,
       commit: testServerInfo.git.fullSha,
       bootstrapStatus: "ready",
       bootstrapInviteActive: false,

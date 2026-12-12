@@ -1,5 +1,6 @@
 import { markCloudBootstrapReady, measureCloudBootstrapPhase, observeCloudBootstrapHealth } from "../services/cloud-bootstrap-diagnostics.js";
 import { supportsHostedGoogleAiLogin, supportsLocalAiLogin } from "../services/local-ai-login-policy.js";
+import { resolveEntraIdOAuthConfig } from "../auth/better-auth.js";
 import { randomUUID, timingSafeEqual } from "node:crypto";
 import { localOperatorCredential } from "../middleware/local-operator-credential.js";
 import { Router } from "express";
@@ -543,6 +544,7 @@ export function healthRoutes(
         deploymentExposure: opts.deploymentExposure,
         localAiLoginSupported: supportsLocalAiLogin(opts),
         hostedGoogleAiLoginSupported: supportsHostedGoogleAiLogin(opts),
+        entraIdSsoEnabled: resolveEntraIdOAuthConfig() !== undefined,
         commit,
         bootstrapStatus,
         bootstrapInviteActive,
@@ -571,6 +573,7 @@ export function healthRoutes(
       deploymentExposure: opts.deploymentExposure,
       localAiLoginSupported: supportsLocalAiLogin(opts),
       hostedGoogleAiLoginSupported: supportsHostedGoogleAiLogin(opts),
+      entraIdSsoEnabled: resolveEntraIdOAuthConfig() !== undefined,
       authReady: opts.authReady,
       bootstrapStatus,
       bootstrapInviteActive,

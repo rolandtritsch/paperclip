@@ -86,6 +86,16 @@ export function AuthPage() {
     },
   });
 
+  const socialMutation = useMutation({
+    mutationFn: async () => {
+      const { url } = await authApi.signInSocial({ provider: "microsoft-entra-id", callbackURL: nextPath });
+      window.location.href = url;
+    },
+    onError: (err) => {
+      setError(describeError(err).body);
+    },
+  });
+
   const canSubmit =
     email.trim().length > 0 &&
     password.trim().length > 0 &&
@@ -139,6 +149,25 @@ export function AuthPage() {
               ? "Use your email and password to access this instance."
               : "Create an account for this instance. Email confirmation is not required in v1."}
           </p>
+
+          {healthQuery.data?.entraIdSsoEnabled && (
+            <>
+              <Button
+                type="button"
+                variant="outline"
+                className="mt-6 w-full"
+                disabled={socialMutation.isPending}
+                onClick={() => socialMutation.mutate()}
+              >
+                {socialMutation.isPending ? "Redirecting…" : "Sign in with Microsoft"}
+              </Button>
+              <div className="my-4 flex items-center gap-3 text-xs text-muted-foreground">
+                <div className="h-px flex-1 bg-border" />
+                <span>or</span>
+                <div className="h-px flex-1 bg-border" />
+              </div>
+            </>
+          )}
 
           <form
             className="mt-6 space-y-4"
