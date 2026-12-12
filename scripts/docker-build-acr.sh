@@ -15,8 +15,12 @@ cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
 IMAGE="${PAPERCLIP_ACR_IMAGE:-transit9os.azurecr.io/paperclip}"
 SHORT_SHA="$(git rev-parse --short HEAD)"
+# PAPERCLIP_BUILD_COMMIT (server/src/build-commit.ts) requires a full 40-char
+# SHA -- the short one above is only for the image tag.
+FULL_SHA="$(git rev-parse HEAD)"
 
 docker build --target production \
+  --build-arg PAPERCLIP_BUILD_COMMIT="${FULL_SHA}" \
   -t "${IMAGE}:${SHORT_SHA}" \
   -t "${IMAGE}:latest" \
   .
