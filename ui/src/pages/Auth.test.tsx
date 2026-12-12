@@ -278,6 +278,31 @@ describe("AuthPage", () => {
     }
   });
 
+  it("shows a truncated build commit footer when the server reports one", async () => {
+    healthMock.mockResolvedValue({
+      status: "ok",
+      deploymentMode: "authenticated",
+      commit: "b44b35f535763872a4b995eb53aa799b432ef843",
+    });
+    const { root } = await mount();
+
+    expect(container.textContent).toContain("Build b44b35f535");
+
+    await act(async () => {
+      root.unmount();
+    });
+  });
+
+  it("omits the build commit footer when the server reports none", async () => {
+    const { root } = await mount();
+
+    expect(container.textContent).not.toContain("Build ");
+
+    await act(async () => {
+      root.unmount();
+    });
+  });
+
   it("uses new-password autocomplete in sign-up mode", async () => {
     const { root } = await mount();
 

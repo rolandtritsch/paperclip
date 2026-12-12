@@ -129,11 +129,18 @@ export function AuthPage() {
     return <CloudSignIn auth={healthQuery.data.auth} returnTo={nextPath} />;
   }
 
+  const buildCommit = healthQuery.data?.commit;
+
   return (
     <div className="fixed inset-0 flex bg-background">
       <div className="absolute top-4 right-4 z-10">
         <ThemeToggle />
       </div>
+      {buildCommit && (
+        <div className="absolute bottom-4 left-4 z-10 text-xs text-muted-foreground">
+          Build {buildCommit.slice(0, 10)}
+        </div>
+      )}
       {/* Left half — form */}
       <div className="w-full md:w-1/2 flex flex-col overflow-y-auto">
         <div className="w-full max-w-md mx-auto my-auto px-8 py-12">
