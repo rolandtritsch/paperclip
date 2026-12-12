@@ -19,15 +19,38 @@ SHORT_SHA="$(git rev-parse --short HEAD)"
 # SHA -- the short one above is only for the image tag.
 FULL_SHA="$(git rev-parse HEAD)"
 
-docker build --target production \
-  --build-arg PAPERCLIP_BUILD_COMMIT="${FULL_SHA}" \
-  -t "${IMAGE}:${SHORT_SHA}" \
-  -t "${IMAGE}:latest" \
-  .
-
-echo "Built ${IMAGE}:${SHORT_SHA} (also tagged latest)"
-
 if [ "${1:-}" = "--push" ]; then
-  docker push "${IMAGE}:${SHORT_SHA}"
-  docker push "${IMAGE}:latest"
+  # The docker-container driver runs BuildKit in its own container, which
+  # supports --push (stream layers straight to the registry, skipping the
+  # local "exporting to image" load a plain `docker build` always does --
+  # that step was exhausting CI agents' 10 GB disk on this multi-stage
+  # build) together with registry-backed layer caching, which the default
+  # "docker" driver does not reliably support in the same build. A builder
+  # name scoped to this script avoids colliding with any other builder on
+  # the same machine; reuse it if a prior run on this same agent left it.
+  docker buildx create --name paperclip-ci-builder --driver docker-container --bootstrap --use \
+    2>/dev/null || docker buildx use paperclip-ci-builder
+
+  # mode=min (the default) exports cache for layers reachable from this
+  # single `--target production` build, which already covers the
+  # expensive Runner build stages it depends on -- no need for mode=max's
+  # larger, slower-to-push cache blob when there's only one build target.
+  docker buildx build --target production \
+    --build-arg PAPERCLIP_BUILD_COMMIT="${FULL_SHA}" \
+    -t "${IMAGE}:${SHORT_SHA}" \
+    -t "${IMAGE}:latest" \
+    --cache-to "type=registry,ref=${IMAGE}:buildcache" \
+    --cache-from "type=registry,ref=${IMAGE}:buildcache" \
+    --push \
+    .
+
+  echo "Built and pushed ${IMAGE}:${SHORT_SHA} (also tagged latest)"
+else
+  docker build --target production \
+    --build-arg PAPERCLIP_BUILD_COMMIT="${FULL_SHA}" \
+    -t "${IMAGE}:${SHORT_SHA}" \
+    -t "${IMAGE}:latest" \
+    .
+
+  echo "Built ${IMAGE}:${SHORT_SHA} (also tagged latest, not pushed)"
 fi
