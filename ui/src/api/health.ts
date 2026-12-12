@@ -40,6 +40,8 @@ export type HealthStatus = {
   deploymentExposure?: "private" | "public";
   localAiLoginSupported?: boolean;
   hostedGoogleAiLoginSupported?: boolean;
+  /** Whether PAPERCLIP_ENTRA_* is configured, so the login page can offer "Sign in with Microsoft". */
+  entraIdSsoEnabled?: boolean;
   authReady?: boolean;
   bootstrapStatus?: "ready" | "bootstrap_pending";
   bootstrapInviteActive?: boolean;

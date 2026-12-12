@@ -14,6 +14,7 @@ import { ApiError } from "../api/client";
 const getSessionMock = vi.hoisted(() => vi.fn());
 const signInEmailMock = vi.hoisted(() => vi.fn());
 const signUpEmailMock = vi.hoisted(() => vi.fn());
+const signInSocialMock = vi.hoisted(() => vi.fn());
 const healthMock = vi.hoisted(() => vi.fn());
 const beginCloudSignInMock = vi.hoisted(() => vi.fn());
 
@@ -28,6 +29,7 @@ vi.mock("../api/auth", () => ({
     getSession: () => getSessionMock(),
     signInEmail: (input: unknown) => signInEmailMock(input),
     signUpEmail: (input: unknown) => signUpEmailMock(input),
+    signInSocial: (input: unknown) => signInSocialMock(input),
   },
 }));
 
@@ -101,6 +103,7 @@ describe("AuthPage", () => {
     beginCloudSignInMock.mockReturnValue(true);
     signInEmailMock.mockResolvedValue(undefined);
     signUpEmailMock.mockResolvedValue(undefined);
+    signInSocialMock.mockResolvedValue({ url: "https://login.microsoftonline.com/mock-authorize" });
   });
 
   afterEach(() => {
@@ -204,6 +207,57 @@ describe("AuthPage", () => {
     await act(async () => {
       root.unmount();
     });
+  });
+
+  it("hides the Microsoft sign-in option when Entra ID SSO is not configured", async () => {
+    const { root } = await mount();
+
+    const button = Array.from(container.querySelectorAll("button")).find(
+      (el) => el.textContent === "Sign in with Microsoft",
+    );
+    expect(button).toBeUndefined();
+
+    await act(async () => {
+      root.unmount();
+    });
+  });
+
+  it("offers Sign in with Microsoft and redirects to the backend-provided URL when SSO is configured", async () => {
+    healthMock.mockResolvedValue({ status: "ok", deploymentMode: "authenticated", entraIdSsoEnabled: true });
+    const originalLocation = Object.getOwnPropertyDescriptor(window, "location")!;
+    let assignedHref = "";
+    Object.defineProperty(window, "location", {
+      configurable: true,
+      value: {
+        ...window.location,
+        set href(value: string) {
+          assignedHref = value;
+        },
+      },
+    });
+
+    try {
+      const { root } = await mount();
+
+      const button = Array.from(container.querySelectorAll("button")).find(
+        (el) => el.textContent === "Sign in with Microsoft",
+      );
+      expect(button).toBeTruthy();
+
+      await act(async () => {
+        button!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      });
+      await flushReact();
+
+      expect(signInSocialMock).toHaveBeenCalledWith({ provider: "microsoft-entra-id", callbackURL: "/" });
+      expect(assignedHref).toBe("https://login.microsoftonline.com/mock-authorize");
+
+      await act(async () => {
+        root.unmount();
+      });
+    } finally {
+      Object.defineProperty(window, "location", originalLocation);
+    }
   });
 
   it("uses new-password autocomplete in sign-up mode", async () => {
