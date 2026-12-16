@@ -161,6 +161,10 @@ export function InstanceGeneralSettings({ embedded = false }: { embedded?: boole
               label="Bootstrap invite"
               value={healthQuery.data?.bootstrapInviteActive ? "Active" : "None"}
             />
+            <StatusBox
+              label="Build"
+              value={healthQuery.data?.commit ? healthQuery.data.commit.slice(0, 10) : "Unavailable"}
+            />
           </div>
         </div>
       </section>
