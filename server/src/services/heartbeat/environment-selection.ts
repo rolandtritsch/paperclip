@@ -41,7 +41,7 @@ type Issue = typeof issues.$inferSelect;
 
 export async function resolveSshAuthenticationBeforeRouting(input: {
   agentDefaultEnvironmentId: string | null;
-  lowTrustIssueEnvironmentId: string | null;
+  issueEnvironmentId: string | null;
   environmentsSvc: Pick<ReturnType<typeof environmentService>, "getById">;
   instanceSettings: { get(): Promise<{
     defaultEnvironmentId: InstanceSettings["defaultEnvironmentId"];
@@ -50,7 +50,7 @@ export async function resolveSshAuthenticationBeforeRouting(input: {
 }): Promise<"host" | "managed" | null> {
   const settings = await input.instanceSettings.get();
   if (isExecutionForcedToKubernetes({ executionMode: settings.general.executionMode })) return null;
-  const id = input.lowTrustIssueEnvironmentId ?? input.agentDefaultEnvironmentId ?? settings.defaultEnvironmentId;
+  const id = input.issueEnvironmentId ?? input.agentDefaultEnvironmentId ?? settings.defaultEnvironmentId;
   if (!id) return null;
   const environment = await input.environmentsSvc.getById(id);
   return environment?.driver === "ssh" ? environment.config.useHostAuth === false ? "managed" : "host" : null;
@@ -236,8 +236,7 @@ export async function selectHeartbeatEnvironment(db: Db, input: HeartbeatEnviron
     ? { environmentId: null, source: "default" as const }
     : admittedLease?.environmentId ? { environmentId: admittedLease.environmentId, source: "run" as const }
     : resolveExecutionWorkspaceEnvironmentId({
-    lowTrustIssueEnvironmentId: trustPreset.kind === "low_trust_review"
-      ? parseIssueExecutionWorkspaceSettings(issueContext?.executionWorkspaceSettings, {includeEnvironmentId: true})?.environmentId : null,
+    issueEnvironmentId: parseIssueExecutionWorkspaceSettings(issueContext?.executionWorkspaceSettings, {includeEnvironmentId: true})?.environmentId ?? null,
     agentDefaultEnvironmentId: agent.defaultEnvironmentId,
     instanceDefaultEnvironmentId:
       resolvedInstanceSettings.defaultEnvironmentId ?? null,

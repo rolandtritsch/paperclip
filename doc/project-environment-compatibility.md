@@ -87,7 +87,9 @@ the environments that can use the project's storage. If the project's storage
 plugin is no longer installed, it shows **Storage plugin unavailable**. Without a
 storage plugin, the advisory is hidden.
 
-Runs use the agent default, then the instance default, then local execution. An
-operator-selected low-trust task sandbox and enforced sandbox policies retain
-precedence. A project does not change run placement. Older clients may still send
+Runs use an explicit task `executionWorkspaceSettings.environmentId`, then the
+agent default, instance default, and local execution. The issue API validates
+explicit task placement against company environment access. This also applies
+to standard tasks, allowing one agent to run independent tasks on distinct SSH
+workers. Enforced sandbox policies retain precedence. A project does not change run placement. Older clients may still send
 `executionWorkspacePolicy.environmentId`; the service drops it.

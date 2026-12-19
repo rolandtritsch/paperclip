@@ -2740,8 +2740,7 @@ export function heartbeatService(
       const persistedRouterPoolId = routerHasPersistedInput ? readNonEmptyString(parseObject(context.aiRouterSelection).poolId) : null;
       const sshAuthentication = routerHasPersistedInput ? null : await resolveSshAuthenticationBeforeRouting({
         agentDefaultEnvironmentId: agent.defaultEnvironmentId,
-        lowTrustIssueEnvironmentId: trustPreset.kind === "low_trust_review"
-          ? parseIssueExecutionWorkspaceSettings(issueContext?.executionWorkspaceSettings, { includeEnvironmentId: true })?.environmentId ?? null : null,
+        issueEnvironmentId: parseIssueExecutionWorkspaceSettings(issueContext?.executionWorkspaceSettings, { includeEnvironmentId: true })?.environmentId ?? null,
         environmentsSvc, instanceSettings,
       });
       if (agent.adapterType === "paperclip_runner" && sshAuthentication) {

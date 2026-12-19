@@ -252,7 +252,7 @@ export function parseIssueExecutionWorkspaceSettings(
       ? { mode: normalizedMode as IssueExecutionWorkspaceSettings["mode"] }
       : {}),
     ...(sharedWorkspaceConcurrency ? { sharedWorkspaceConcurrency } : {}),
-    ...(options.includeEnvironmentId && (typeof parsed.environmentId === "string" || parsed.environmentId === null)
+    ...(options.includeEnvironmentId !== false && (typeof parsed.environmentId === "string" || parsed.environmentId === null)
       ? { environmentId: parsed.environmentId }
       : {}),
     ...(workspaceStrategy ? { workspaceStrategy } : {}),
@@ -301,8 +301,8 @@ export class ManagedSandboxUnavailableError extends Error {
 }
 
 export function resolveExecutionWorkspaceEnvironmentId(input: {
-  /** Explicit operator-selected sandbox for a task with a low-trust boundary. */
-  lowTrustIssueEnvironmentId?: string | null;
+  /** Explicit task placement, validated by the issue API against company environments. */
+  issueEnvironmentId?: string | null;
   agentDefaultEnvironmentId: string | null;
   instanceDefaultEnvironmentId: string | null;
   localDefaultEnvironmentId: string;
@@ -318,8 +318,8 @@ export function resolveExecutionWorkspaceEnvironmentId(input: {
   managedSandboxEnvironmentId?: string | null;
 }): ExecutionWorkspaceEnvironmentResolution {
   const resolved = ((): ExecutionWorkspaceEnvironmentResolution => {
-    if (input.lowTrustIssueEnvironmentId) {
-      return {environmentId: input.lowTrustIssueEnvironmentId, source: "issue"};
+    if (input.issueEnvironmentId) {
+      return {environmentId: input.issueEnvironmentId, source: "issue"};
     }
     if (input.agentDefaultEnvironmentId) {
       return {

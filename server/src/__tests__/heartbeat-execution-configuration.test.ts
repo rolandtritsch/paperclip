@@ -43,10 +43,10 @@ const skillWaits = vi.hoisted(() => new Map<string, () => Promise<void>>());
 
 describe("SSH authentication before account routing", () => {
   it.each([
-    { agentDefaultEnvironmentId: "agent", lowTrustIssueEnvironmentId: null, executionMode: "any", expectedId: "agent", expected: "host" },
-    { agentDefaultEnvironmentId: null, lowTrustIssueEnvironmentId: null, executionMode: "any", expectedId: "instance", expected: "host" },
-    { agentDefaultEnvironmentId: "agent", lowTrustIssueEnvironmentId: "sandbox", executionMode: "any", expectedId: "sandbox", expected: null },
-    { agentDefaultEnvironmentId: "agent", lowTrustIssueEnvironmentId: null, executionMode: "kubernetes", expectedId: null, expected: null },
+    { agentDefaultEnvironmentId: "agent", issueEnvironmentId: null, executionMode: "any", expectedId: "agent", expected: "host" },
+    { agentDefaultEnvironmentId: null, issueEnvironmentId: null, executionMode: "any", expectedId: "instance", expected: "host" },
+    { agentDefaultEnvironmentId: "agent", issueEnvironmentId: "sandbox", executionMode: "any", expectedId: "sandbox", expected: null },
+    { agentDefaultEnvironmentId: "agent", issueEnvironmentId: null, executionMode: "kubernetes", expectedId: null, expected: null },
   ] as const)("honors environment precedence and forced execution policy: %j", async value => {
     const get = vi.fn(async () => ({ defaultEnvironmentId: "instance", general: { executionMode: value.executionMode } }));
     const getById = vi.fn(async (id: string) => ({ id, driver: id === "sandbox" ? "sandbox" : "ssh", config: {} } as Environment));

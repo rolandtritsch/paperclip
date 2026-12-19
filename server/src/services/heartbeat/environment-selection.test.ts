@@ -312,6 +312,15 @@ describe.skipIf(!support.supported)("heartbeat environment selection boundary", 
     } finally { read.mockRestore(); select.mockRestore(); }
   });
 
+  it("routes a standard isolated task to its explicit SSH worker", async () => {
+    const { input } = await fixture();
+    const [worker] = await db.insert(environments).values({ name: "Explicit task worker", driver: "ssh", status: "active", config: { host: "worker.internal", port: 22, username: "paperclip", useHostAuth: true } }).returning();
+    input.task.issueContext!.executionWorkspaceSettings = { mode: "isolated_workspace", environmentId: worker.id };
+    input.policy.requestedExecutionWorkspaceMode = "isolated_workspace";
+    const result = await selectHeartbeatEnvironment(db, input);
+    expect(result.selectedEnvironmentForConfig?.id).toBe(worker.id);
+  });
+
   it("uses the low-trust task sandbox even when workspace feature gates hide issue settings", async () => {
     const { input, issue } = await fixture();
     const [sandbox] = await db.insert(environments).values({ name: "Task sandbox", driver: "sandbox", status: "active", config: { provider: "fake" } }).returning();
