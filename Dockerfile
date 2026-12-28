@@ -481,12 +481,22 @@ WORKDIR /app
 # (the single most expensive layer: four CLI toolchains + apt, per arch) can
 # never hit the layer cache and rebuilds on every build.
 RUN echo "cli-tools-epoch: ${CLI_TOOLS_CACHE_EPOCH}" \
-  && npm install --global --omit=dev @anthropic-ai/claude-code@latest @openai/codex@latest opencode-ai @google/gemini-cli@latest @moonshot-ai/kimi-code@latest \
+  && npm install --global --omit=dev @anthropic-ai/claude-code@latest @openai/codex@latest opencode-ai @google/gemini-cli@latest @moonshot-ai/kimi-code@latest @pnp/cli-microsoft365@latest \
   && npm cache clean --force \
   && rm -rf /root/.npm /root/.cache \
   && apt-get update \
   && apt-get upgrade -y --no-install-recommends \
-  && apt-get install -y --no-install-recommends openssh-client jq \
+  && apt-get install -y --no-install-recommends openssh-client jq gnupg \
+  # Azure CLI has no apt repo for Debian "trixie" yet -- its repo only
+  # publishes codenames through "bookworm" (the prior stable release), but
+  # the azure-cli package itself installs and runs fine on trixie; pin the
+  # repo codename rather than detecting it from the image (would resolve to
+  # "trixie" and 404).
+  && curl -sLS https://packages.microsoft.com/keys/microsoft.asc | gpg --dearmor > /etc/apt/trusted.gpg.d/microsoft.gpg \
+  && chmod go+r /etc/apt/trusted.gpg.d/microsoft.gpg \
+  && echo "deb [arch=amd64] https://packages.microsoft.com/repos/azure-cli/ bookworm main" > /etc/apt/sources.list.d/azure-cli.list \
+  && apt-get update \
+  && apt-get install -y --no-install-recommends azure-cli \
   && rm -rf /var/lib/apt/lists/* \
   && mkdir -p /paperclip \
   && chown node:node /paperclip
@@ -497,6 +507,7 @@ RUN gosu node tailscale version && gosu node tailscaled --version
 COPY --from=gh-client /out/bin/gh /usr/local/bin/gh
 COPY --from=gh-client /out/LICENSE /usr/local/share/licenses/gh/LICENSE
 RUN gosu node gh --version
+RUN gosu node az version && gosu node m365 version
 
 COPY scripts/docker-entrypoint.sh /usr/local/bin/
 RUN chmod +x /usr/local/bin/docker-entrypoint.sh
@@ -558,99 +569,3 @@ EXPOSE 3100
 # graceful shutdown are unchanged. Mirrors docker/agent-runtime/Dockerfile.base.
 ENTRYPOINT ["/usr/bin/tini", "-s", "--", "docker-entrypoint.sh"]
 CMD ["node", "server/dist-runtime/index.mjs"]
-
-# Cloud image variant (build with `--target cloud`): the production image
-# plus built bundled sandbox-provider plugins. Managed instances receive a
-# `plugins.autoInstall` key list through PAPERCLIP_MANAGED_CONFIG and
-# install those plugins from the bundled catalog at boot
-# (server/src/services/bundled-plugins.ts), which requires each plugin's
-# dist/ to exist in the image — the default image ships only their source,
-# so auto-install logs "bundle not present" and skips. The plugins are
-# built in this separate target so the default (self-hosted) image stays
-# lean; CI pins the default build to `--target production`. Both targets
-# inherit the build-owned remote provider pack from the standard image.
-#
-# The sandbox providers are intentionally excluded from the pnpm workspace
-# (see pnpm-workspace.yaml), so each installs standalone exactly as its
-# README prescribes. Installing in a `build`-based stage (not `production`)
-# keeps devDependencies available for tsc: `production` sets
-# NODE_ENV=production, which would make pnpm skip them.
-#
-# CLOUD_BUNDLED_PLUGINS is the space-separated list of sandbox-provider
-# directory names to build into the variant. Only what managed deployments
-# actually auto-install belongs here — every entry adds its node_modules
-# to the image. Growing the list is a one-line workflow change.
-FROM build AS cloud-plugins
-ARG CLOUD_BUNDLED_PLUGINS="daytona"
-# A sandbox-provider plugin's only two possible internal (workspace)
-# dependencies are @paperclipai/shared and @paperclipai/plugin-sdk -- but
-# `--ignore-workspace` below means neither is resolvable via the normal
-# workspace symlink, and at least one bundled plugin (`kubernetes`) doesn't
-# even declare @paperclipai/plugin-sdk as a dependency at all, despite
-# importing it directly in source. A worker process that does resolve
-# something crashes anyway: @paperclipai/shared's default `exports` field
-# points at raw TypeScript source (every in-monorepo consumer normally
-# reads it through this image's own bundler, which a plugin worker --
-# launched as a bare `node <dist/worker.js>` child process with no bundler
-# or TS loader, see server/src/services/plugin-worker-manager.ts's
-# spawnProcess/fork() -- does not have).
-#
-# Confirmed live 2026-12-28 on the `kubernetes` plugin: its worker crashed
-# with ERR_MODULE_NOT_FOUND on both packages in turn once each prior gap
-# was fixed. Matches the open, unfixed upstream report at
-# https://github.com/paperclipai/paperclip/issues/11813, which names this
-# same combination ("the prepack rewrite and the local-path installer...
-# exercise different package shapes") and the related packaging work at
-# https://github.com/paperclipai/paperclip/issues/8989.
-#
-# `pnpm pack` already resolves both gaps correctly on its own: it applies
-# `publishConfig.exports` (dist-pointing) automatically, and rewrites a
-# packed dependency's own `workspace:*` references to a plain version
-# number -- so build + pack @paperclipai/shared first, point
-# @paperclipai/plugin-sdk's own dependency on it at that tarball (its
-# plain-version rewrite otherwise refetches a now-nonexistent version from
-# the registry) before packing plugin-sdk in turn, then make every bundled
-# plugin depend on both tarballs directly -- unconditionally, since a
-# missing declared dependency is exactly the bug above, not a reason to
-# special-case which plugins need which. Verified end-to-end against the
-# `kubernetes` plugin's own worker.
-RUN set -eu; \
-  mkdir -p /tmp/plugin-local-packages; \
-  pnpm --filter @paperclipai/shared build; \
-  (cd packages/shared && pnpm pack --pack-destination /tmp/plugin-local-packages); \
-  shared_tgz="$(ls /tmp/plugin-local-packages/paperclipai-shared-*.tgz)"; \
-  node -e " \
-    const fs = require('fs'); \
-    const p = 'packages/plugins/sdk/package.json'; \
-    const j = JSON.parse(fs.readFileSync(p, 'utf8')); \
-    j.dependencies['@paperclipai/shared'] = 'file:$shared_tgz'; \
-    fs.writeFileSync(p, JSON.stringify(j, null, 2) + '\n'); \
-  "; \
-  pnpm --filter @paperclipai/plugin-sdk build; \
-  (cd packages/plugins/sdk && pnpm pack --pack-destination /tmp/plugin-local-packages); \
-  sdk_tgz="$(ls /tmp/plugin-local-packages/paperclipai-plugin-sdk-*.tgz)"; \
-  for name in $CLOUD_BUNDLED_PLUGINS; do \
-    dir="packages/plugins/sandbox-providers/$name"; \
-    test -d "$dir" || { echo "ERROR: unknown sandbox provider '$name'" >&2; exit 1; }; \
-    node -e " \
-      const fs = require('fs'); \
-      const p = '$dir/package.json'; \
-      const j = JSON.parse(fs.readFileSync(p, 'utf8')); \
-      j.dependencies = j.dependencies ?? {}; \
-      j.dependencies['@paperclipai/plugin-sdk'] = 'file:$sdk_tgz'; \
-      j.dependencies['@paperclipai/shared'] = 'file:$shared_tgz'; \
-      fs.writeFileSync(p, JSON.stringify(j, null, 2) + '\n'); \
-    "; \
-    pnpm -C "$dir" install --ignore-workspace --no-lockfile; \
-    pnpm -C "$dir" build; \
-    test -f "$dir/dist/manifest.js" || { echo "ERROR: $dir is missing dist/manifest.js after build" >&2; exit 1; }; \
-    node "$dir/dist/worker.js" </dev/null || { echo "ERROR: $dir's worker failed a standalone smoke run" >&2; exit 1; }; \
-  done; \
-  find /app/packages/plugins/sandbox-providers -exec touch -h -d @0 {} +
-
-FROM production AS cloud
-ARG USER_UID=1000
-ARG USER_GID=1000
-COPY --link --chown=${USER_UID}:${USER_GID} --from=cloud-plugins /app/packages/plugins/sandbox-providers /app/packages/plugins/sandbox-providers
-RUN dangling="$(find /app -xtype l -print | head -n 20)"; \
-  if [ -n "$dangling" ]; then echo "ERROR: dangling links in /app:" >&2; echo "$dangling" >&2; exit 1; fi
