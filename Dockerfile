@@ -582,13 +582,69 @@ CMD ["node", "server/dist-runtime/index.mjs"]
 # to the image. Growing the list is a one-line workflow change.
 FROM build AS cloud-plugins
 ARG CLOUD_BUNDLED_PLUGINS="daytona"
+# A sandbox-provider plugin's only two possible internal (workspace)
+# dependencies are @paperclipai/shared and @paperclipai/plugin-sdk -- but
+# `--ignore-workspace` below means neither is resolvable via the normal
+# workspace symlink, and at least one bundled plugin (`kubernetes`) doesn't
+# even declare @paperclipai/plugin-sdk as a dependency at all, despite
+# importing it directly in source. A worker process that does resolve
+# something crashes anyway: @paperclipai/shared's default `exports` field
+# points at raw TypeScript source (every in-monorepo consumer normally
+# reads it through this image's own bundler, which a plugin worker --
+# launched as a bare `node <dist/worker.js>` child process with no bundler
+# or TS loader, see server/src/services/plugin-worker-manager.ts's
+# spawnProcess/fork() -- does not have).
+#
+# Confirmed live 2026-12-28 on the `kubernetes` plugin: its worker crashed
+# with ERR_MODULE_NOT_FOUND on both packages in turn once each prior gap
+# was fixed. Matches the open, unfixed upstream report at
+# https://github.com/paperclipai/paperclip/issues/11813, which names this
+# same combination ("the prepack rewrite and the local-path installer...
+# exercise different package shapes") and the related packaging work at
+# https://github.com/paperclipai/paperclip/issues/8989.
+#
+# `pnpm pack` already resolves both gaps correctly on its own: it applies
+# `publishConfig.exports` (dist-pointing) automatically, and rewrites a
+# packed dependency's own `workspace:*` references to a plain version
+# number -- so build + pack @paperclipai/shared first, point
+# @paperclipai/plugin-sdk's own dependency on it at that tarball (its
+# plain-version rewrite otherwise refetches a now-nonexistent version from
+# the registry) before packing plugin-sdk in turn, then make every bundled
+# plugin depend on both tarballs directly -- unconditionally, since a
+# missing declared dependency is exactly the bug above, not a reason to
+# special-case which plugins need which. Verified end-to-end against the
+# `kubernetes` plugin's own worker.
 RUN set -eu; \
+  mkdir -p /tmp/plugin-local-packages; \
+  pnpm --filter @paperclipai/shared build; \
+  (cd packages/shared && pnpm pack --pack-destination /tmp/plugin-local-packages); \
+  shared_tgz="$(ls /tmp/plugin-local-packages/paperclipai-shared-*.tgz)"; \
+  node -e " \
+    const fs = require('fs'); \
+    const p = 'packages/plugins/sdk/package.json'; \
+    const j = JSON.parse(fs.readFileSync(p, 'utf8')); \
+    j.dependencies['@paperclipai/shared'] = 'file:$shared_tgz'; \
+    fs.writeFileSync(p, JSON.stringify(j, null, 2) + '\n'); \
+  "; \
+  pnpm --filter @paperclipai/plugin-sdk build; \
+  (cd packages/plugins/sdk && pnpm pack --pack-destination /tmp/plugin-local-packages); \
+  sdk_tgz="$(ls /tmp/plugin-local-packages/paperclipai-plugin-sdk-*.tgz)"; \
   for name in $CLOUD_BUNDLED_PLUGINS; do \
     dir="packages/plugins/sandbox-providers/$name"; \
     test -d "$dir" || { echo "ERROR: unknown sandbox provider '$name'" >&2; exit 1; }; \
+    node -e " \
+      const fs = require('fs'); \
+      const p = '$dir/package.json'; \
+      const j = JSON.parse(fs.readFileSync(p, 'utf8')); \
+      j.dependencies = j.dependencies ?? {}; \
+      j.dependencies['@paperclipai/plugin-sdk'] = 'file:$sdk_tgz'; \
+      j.dependencies['@paperclipai/shared'] = 'file:$shared_tgz'; \
+      fs.writeFileSync(p, JSON.stringify(j, null, 2) + '\n'); \
+    "; \
     pnpm -C "$dir" install --ignore-workspace --no-lockfile; \
     pnpm -C "$dir" build; \
     test -f "$dir/dist/manifest.js" || { echo "ERROR: $dir is missing dist/manifest.js after build" >&2; exit 1; }; \
+    node "$dir/dist/worker.js" </dev/null || { echo "ERROR: $dir's worker failed a standalone smoke run" >&2; exit 1; }; \
   done; \
   find /app/packages/plugins/sandbox-providers -exec touch -h -d @0 {} +
 
