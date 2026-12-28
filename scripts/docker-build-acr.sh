@@ -1,10 +1,20 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Builds (and optionally pushes) the self-hosted `production` target of the
-# paperclip image, tagged with the current commit's short SHA and `latest`.
-# Used both for local builds and by azure-pipelines.yml, so the tag a
-# developer gets locally always matches what the pipeline publishes.
+# Builds (and optionally pushes) the `cloud` target of the paperclip image,
+# tagged with the current commit's short SHA and `latest`. Used both for
+# local builds and by azure-pipelines.yml, so the tag a developer gets
+# locally always matches what the pipeline publishes.
+#
+# `cloud` (not `production`) so the `kubernetes` sandbox-provider plugin's
+# dist/manifest.js is actually present in the image: SELF_HOSTED_AUTO_INSTALL_KEYS
+# in server/src/services/bundled-plugins.ts has this instance auto-install
+# "kubernetes" at boot, but bundled-plugins.ts's bundleManifestExists() check
+# needs that dist/ to exist, and the `production` target ships every bundled
+# sandbox-provider plugin as source only (see the "Cloud image variant"
+# comment in Dockerfile). Without this, auto-install silently no-ops
+# ("bundle not present; skipping") and no sandbox-driver environment can
+# ever boot a real sandbox.
 #
 # Usage:
 #   ./scripts/docker-build-acr.sh          # build only
@@ -14,6 +24,7 @@ set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
 IMAGE="${PAPERCLIP_ACR_IMAGE:-transit9os.azurecr.io/paperclip}"
+CLOUD_BUNDLED_PLUGINS="${PAPERCLIP_CLOUD_BUNDLED_PLUGINS:-kubernetes}"
 SHORT_SHA="$(git rev-parse --short HEAD)"
 # PAPERCLIP_BUILD_COMMIT (server/src/build-commit.ts) requires a full 40-char
 # SHA -- the short one above is only for the image tag.
@@ -32,11 +43,12 @@ if [ "${1:-}" = "--push" ]; then
     2>/dev/null || docker buildx use paperclip-ci-builder
 
   # mode=min (the default) exports cache for layers reachable from this
-  # single `--target production` build, which already covers the
-  # expensive Runner build stages it depends on -- no need for mode=max's
-  # larger, slower-to-push cache blob when there's only one build target.
-  docker buildx build --target production \
+  # single `--target cloud` build, which already covers the expensive
+  # Runner build stages it depends on -- no need for mode=max's larger,
+  # slower-to-push cache blob when there's only one build target.
+  docker buildx build --target cloud \
     --build-arg PAPERCLIP_BUILD_COMMIT="${FULL_SHA}" \
+    --build-arg CLOUD_BUNDLED_PLUGINS="${CLOUD_BUNDLED_PLUGINS}" \
     -t "${IMAGE}:${SHORT_SHA}" \
     -t "${IMAGE}:latest" \
     --cache-to "type=registry,ref=${IMAGE}:buildcache" \
@@ -46,8 +58,9 @@ if [ "${1:-}" = "--push" ]; then
 
   echo "Built and pushed ${IMAGE}:${SHORT_SHA} (also tagged latest)"
 else
-  docker build --target production \
+  docker build --target cloud \
     --build-arg PAPERCLIP_BUILD_COMMIT="${FULL_SHA}" \
+    --build-arg CLOUD_BUNDLED_PLUGINS="${CLOUD_BUNDLED_PLUGINS}" \
     -t "${IMAGE}:${SHORT_SHA}" \
     -t "${IMAGE}:latest" \
     .
