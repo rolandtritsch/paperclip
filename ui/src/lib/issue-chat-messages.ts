@@ -19,7 +19,7 @@ import {
 } from "./issue-thread-interactions";
 import type { IssueTimelineEvent } from "./issue-timeline-events";
 import { isLiveIssueRun } from "./liveIssueIds";
-import { findUIAdapter } from "../adapters/registry";
+import { adapterTranscriptMaxVisibleEntries } from "../adapters/transcript-presentation";
 import {
   summarizeNotice,
 } from "./transcriptPresentation";
@@ -29,6 +29,7 @@ type JsonObject = { [key: string]: JsonValue };
 const TERMINAL_RUN_STATUSES = new Set(["succeeded", "failed", "timed_out", "cancelled", "interrupted"]);
 
 export interface IssueChatComment extends IssueComment {
+  questionReceipt?: import("@paperclipai/shared").AskUserQuestionsInteraction;
   runId?: string | null;
   runAgentId?: string | null;
   interruptedRunId?: string | null;
@@ -42,6 +43,7 @@ export interface IssueChatComment extends IssueComment {
   consumedByRunId?: string | null;
   /** Same-turn PRP steering acknowledgement for this human input. */
   steeredIntoRunId?: string | null;
+  steeringAcknowledged?: boolean;
   conversationAnchorAt?: Date | string | null;
   conversationAnchorSequence?: number;
 }
@@ -66,6 +68,7 @@ export interface IssueChatLinkedRun {
   scheduledRetryAt?: string | null;
   nextAction?: string | null;
   resultJson?: Record<string, unknown> | null;
+  undoneFrom?: string | null;
 }
 
 export interface IssueChatTranscriptEntry {
@@ -121,9 +124,8 @@ const ISSUE_CHAT_TRANSCRIPT_MAX_VISIBLE_ENTRIES = 30;
 // Resolved through the registry so shared code never branches on adapter
 // identities.
 function issueChatTranscriptMaxVisibleEntries(adapterType: string | null | undefined): number {
-  if (!adapterType) return ISSUE_CHAT_TRANSCRIPT_MAX_VISIBLE_ENTRIES;
   return (
-    findUIAdapter(adapterType)?.transcriptPresentation?.maxVisibleEntries ??
+    adapterTranscriptMaxVisibleEntries(adapterType) ??
     ISSUE_CHAT_TRANSCRIPT_MAX_VISIBLE_ENTRIES
   );
 }
@@ -613,7 +615,6 @@ function createCommentMessage(args: {
     deletedByAgentId: comment.deletedByAgentId ?? null,
     deletedByUserId: comment.deletedByUserId ?? null,
     deletedByRunId: comment.deletedByRunId ?? null,
-    sourceTrust: comment.sourceTrust ?? null,
   };
   const contentText = comment.deletedAt ? "" : comment.body;
 
