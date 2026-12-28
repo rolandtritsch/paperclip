@@ -15,9 +15,14 @@ near-complete mirror of the upstream project at
 `github.com/paperclipai/paperclip` — it carries that project's full
 history and thousands of its own internal branches. Transit9's own
 changes are a small, contiguous stack of commits sitting at the tip of
-`master` (currently 17: Entra ID SSO login, the Azure Pipeline + ACR
-build/push, build-commit stamping on the login/settings pages, and a
-couple of CI tweaks).
+`master` (currently 18: Entra ID SSO login, the Azure Pipeline + ACR
+build/push, build-commit stamping on the login/settings pages, a couple
+of CI tweaks, and this sync tooling itself).
+
+`master` has a branch policy requiring PRs — direct pushes (including
+force-pushes) are rejected with `TF402455`, and only squash merges are
+allowed. See [[create-pr]] in the transit9 workspace skills for the
+general pattern this follows.
 
 Rather than merging upstream in weekly (which would interleave
 transit9's commits with thousands of unrelated upstream ones and make
@@ -43,28 +48,36 @@ The script:
    transit9's commits onto `upstream/master` on a scratch branch named
    `sync/upstream-<date>`. `master` itself is never touched by the
    rebase, so a conflict never leaves it in a half-rebased state.
-4. Stops and prints next steps — it never pushes on its own.
+4. On a clean rebase, prompts before pushing the scratch branch and
+   opening a PR against `master` via `az repos pr create` (requires
+   `az devops configure --defaults
+   organization=https://dev.azure.com/transit9` to already be set up —
+   see [[az-access]]). It does **not** complete/merge the PR.
 
-## After a clean rebase
+## After the PR is opened
 
-The script prints the exact commands, but in short:
-1. Build/smoke-test the result on the scratch branch (e.g. `pnpm install
-   && pnpm build`, or whatever `CONTRIBUTING.md` currently specifies —
-   it may have changed upstream since this was written).
-2. Push it to `master`. This is a **force-push** (the rebase rewrites
-   history) — `master` has no ADO branch policies blocking this, but
-   confirm with the user before pushing, same as any other force-push:
-   `git push --force-with-lease origin sync/upstream-<date>:master`.
-3. Fast-forward local `master` to match (`git checkout master && git
-   reset --hard sync/upstream-<date>`), then delete the scratch branch.
+The script prints the PR number and the completion command, but in
+short:
+1. Build/smoke-test the branch (e.g. `pnpm install && pnpm build`, or
+   whatever `CONTRIBUTING.md` currently specifies — it may have changed
+   upstream since this was written) and review the diff.
+2. Complete the PR with a squash merge (required by `master`'s branch
+   policy) and delete the source branch:
+   `az repos pr update --id <id> --status completed --squash true
+   --delete-source-branch true`. Confirm with the user before
+   completing — merging into `master` is the step that actually changes
+   what gets deployed.
+3. Update local `master` to match: `git checkout master && git fetch
+   origin --quiet && git reset --hard origin/master`, then delete the
+   local scratch branch (`git branch -D sync/upstream-<date>`).
 
 ## On conflicts
 
 The script leaves the conflicted scratch branch in place and exits
-non-zero. Resolve conflicts normally (`git status`, fix, `git add`,
-`git rebase --continue`), then pick back up at the build/push steps
-above. `master` remains untouched throughout, so there's no need to
-recover anything there.
+non-zero, without pushing or opening a PR. Resolve conflicts normally
+(`git status`, fix, `git add`, `git rebase --continue`), then pick back
+up at the build/push/PR steps above by hand. `master` remains untouched
+throughout, so there's no need to recover anything there.
 
 ## Why rebase, not merge
 

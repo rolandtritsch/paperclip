@@ -2,20 +2,25 @@
 set -euo pipefail
 
 # Rebases transit9's own customization commits (Entra SSO login, ACR build
-# pipeline, build-commit stamping, CI tweaks -- currently 17 commits) on top
+# pipeline, build-commit stamping, CI tweaks -- currently 18 commits) on top
 # of the latest github.com/paperclipai/paperclip master, without dragging
 # that project's own ~9,300-commit history into a merge each time.
 #
-# Does NOT push. It leaves the result on a scratch branch
-# (sync/upstream-<date>) and prints the exact push command, so you can
-# build/smoke-test first and push to `master` (a force-push, since this
-# rewrites history) only once you're happy with it.
+# `master` has a branch policy requiring PRs (direct pushes, including
+# force-pushes, are rejected with TF402455), so this pushes the rebased
+# result to a scratch branch (sync/upstream-<date>) and opens a PR against
+# master via `az repos pr create` -- it does NOT complete/merge the PR.
+# Build/smoke-test and review the diff, then complete it yourself (squash
+# merge is required by a branch policy on master; see the printed command).
 #
 # Usage:
 #   ./scripts/sync-upstream.sh
 #
 # First run only: adds a git remote named `upstream` pointing at
 # https://github.com/paperclipai/paperclip.git.
+#
+# Requires: az CLI logged in, with
+#   az devops configure --defaults organization=https://dev.azure.com/transit9
 
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
@@ -74,19 +79,42 @@ if ! git rebase --onto upstream/master "$base" "$scratch_branch"; then
   echo
   echo "Rebase stopped with conflicts on '$scratch_branch'. master is untouched." >&2
   echo "Resolve conflicts, 'git add' the fixed files, then 'git rebase --continue'." >&2
-  echo "Once the rebase finishes cleanly, re-run this script's build/push steps by hand:" >&2
+  echo "Once the rebase finishes cleanly, re-run this script's remaining steps by hand:" >&2
   echo "  pnpm install && pnpm build   # or whatever CONTRIBUTING.md currently specifies" >&2
-  echo "  git push --force-with-lease origin $scratch_branch:master" >&2
+  echo "  git push -u origin $scratch_branch" >&2
+  echo "  az repos pr create --title \"Sync with upstream paperclip ($(date +%Y-%m-%d))\" \\" >&2
+  echo "    --source-branch $scratch_branch --target-branch master --project OS --repository paperclip" >&2
   exit 1
 fi
 
 echo
 echo "Rebase complete on '$scratch_branch'. Replayed commits:"
 git log --oneline "upstream/master..$scratch_branch"
+
 echo
-echo "Next steps (not automated by this script):"
-echo "  1. Build/smoke-test, e.g.: pnpm install && pnpm build"
-echo "  2. Review the diff, then push:"
-echo "       git push --force-with-lease origin $scratch_branch:master"
-echo "  3. Update your local master: git checkout master && git reset --hard $scratch_branch"
-echo "  4. Delete the scratch branch: git branch -D $scratch_branch"
+echo "Build/smoke-test before pushing, e.g.: pnpm install && pnpm build"
+read -r -p "Push '$scratch_branch' and open a PR against master now? [y/N] " confirm
+if [ "$confirm" != "y" ] && [ "$confirm" != "Y" ]; then
+  echo "Stopping. Push and open the PR yourself when ready:"
+  echo "  git push -u origin $scratch_branch"
+  echo "  az repos pr create --title \"Sync with upstream paperclip ($(date +%Y-%m-%d))\" \\"
+  echo "    --source-branch $scratch_branch --target-branch master --project OS --repository paperclip"
+  exit 0
+fi
+
+git push -u origin "$scratch_branch"
+pr_id="$(az repos pr create \
+  --title "Sync with upstream paperclip ($(date +%Y-%m-%d))" \
+  --description "Rebases transit9's customization commits onto upstream/master ($(git rev-parse --short upstream/master)). See scripts/sync-upstream.sh / .claude/skills/sync-paperclip-upstream." \
+  --source-branch "$scratch_branch" --target-branch master \
+  --project OS --repository paperclip \
+  --query pullRequestId -o tsv)"
+
+echo
+echo "Opened PR #$pr_id."
+echo "master requires squash-merge PRs (branch policy) -- once reviewed/built, complete it with:"
+echo "  az repos pr update --id $pr_id --status completed --squash true --delete-source-branch true"
+echo
+echo "After it completes, update your local master:"
+echo "  git checkout master && git fetch origin --quiet && git reset --hard origin/master"
+echo "  git branch -D $scratch_branch"
