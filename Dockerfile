@@ -481,12 +481,22 @@ WORKDIR /app
 # (the single most expensive layer: four CLI toolchains + apt, per arch) can
 # never hit the layer cache and rebuilds on every build.
 RUN echo "cli-tools-epoch: ${CLI_TOOLS_CACHE_EPOCH}" \
-  && npm install --global --omit=dev @anthropic-ai/claude-code@latest @openai/codex@latest opencode-ai @google/gemini-cli@latest @moonshot-ai/kimi-code@latest \
+  && npm install --global --omit=dev @anthropic-ai/claude-code@latest @openai/codex@latest opencode-ai @google/gemini-cli@latest @moonshot-ai/kimi-code@latest @pnp/cli-microsoft365@latest \
   && npm cache clean --force \
   && rm -rf /root/.npm /root/.cache \
   && apt-get update \
   && apt-get upgrade -y --no-install-recommends \
-  && apt-get install -y --no-install-recommends openssh-client jq \
+  && apt-get install -y --no-install-recommends openssh-client jq gnupg \
+  # Azure CLI has no apt repo for Debian "trixie" yet -- its repo only
+  # publishes codenames through "bookworm" (the prior stable release), but
+  # the azure-cli package itself installs and runs fine on trixie; pin the
+  # repo codename rather than detecting it from the image (would resolve to
+  # "trixie" and 404).
+  && curl -sLS https://packages.microsoft.com/keys/microsoft.asc | gpg --dearmor > /etc/apt/trusted.gpg.d/microsoft.gpg \
+  && chmod go+r /etc/apt/trusted.gpg.d/microsoft.gpg \
+  && echo "deb [arch=amd64] https://packages.microsoft.com/repos/azure-cli/ bookworm main" > /etc/apt/sources.list.d/azure-cli.list \
+  && apt-get update \
+  && apt-get install -y --no-install-recommends azure-cli \
   && rm -rf /var/lib/apt/lists/* \
   && mkdir -p /paperclip \
   && chown node:node /paperclip
@@ -497,6 +507,7 @@ RUN gosu node tailscale version && gosu node tailscaled --version
 COPY --from=gh-client /out/bin/gh /usr/local/bin/gh
 COPY --from=gh-client /out/LICENSE /usr/local/share/licenses/gh/LICENSE
 RUN gosu node gh --version
+RUN gosu node az version && gosu node m365 version
 
 COPY scripts/docker-entrypoint.sh /usr/local/bin/
 RUN chmod +x /usr/local/bin/docker-entrypoint.sh
@@ -558,43 +569,3 @@ EXPOSE 3100
 # graceful shutdown are unchanged. Mirrors docker/agent-runtime/Dockerfile.base.
 ENTRYPOINT ["/usr/bin/tini", "-s", "--", "docker-entrypoint.sh"]
 CMD ["node", "server/dist-runtime/index.mjs"]
-
-# Cloud image variant (build with `--target cloud`): the production image
-# plus built bundled sandbox-provider plugins. Managed instances receive a
-# `plugins.autoInstall` key list through PAPERCLIP_MANAGED_CONFIG and
-# install those plugins from the bundled catalog at boot
-# (server/src/services/bundled-plugins.ts), which requires each plugin's
-# dist/ to exist in the image — the default image ships only their source,
-# so auto-install logs "bundle not present" and skips. The plugins are
-# built in this separate target so the default (self-hosted) image stays
-# lean; CI pins the default build to `--target production`. Both targets
-# inherit the build-owned remote provider pack from the standard image.
-#
-# The sandbox providers are intentionally excluded from the pnpm workspace
-# (see pnpm-workspace.yaml), so each installs standalone exactly as its
-# README prescribes. Installing in a `build`-based stage (not `production`)
-# keeps devDependencies available for tsc: `production` sets
-# NODE_ENV=production, which would make pnpm skip them.
-#
-# CLOUD_BUNDLED_PLUGINS is the space-separated list of sandbox-provider
-# directory names to build into the variant. Only what managed deployments
-# actually auto-install belongs here — every entry adds its node_modules
-# to the image. Growing the list is a one-line workflow change.
-FROM build AS cloud-plugins
-ARG CLOUD_BUNDLED_PLUGINS="daytona"
-RUN set -eu; \
-  for name in $CLOUD_BUNDLED_PLUGINS; do \
-    dir="packages/plugins/sandbox-providers/$name"; \
-    test -d "$dir" || { echo "ERROR: unknown sandbox provider '$name'" >&2; exit 1; }; \
-    pnpm -C "$dir" install --ignore-workspace --no-lockfile; \
-    pnpm -C "$dir" build; \
-    test -f "$dir/dist/manifest.js" || { echo "ERROR: $dir is missing dist/manifest.js after build" >&2; exit 1; }; \
-  done; \
-  find /app/packages/plugins/sandbox-providers -exec touch -h -d @0 {} +
-
-FROM production AS cloud
-ARG USER_UID=1000
-ARG USER_GID=1000
-COPY --link --chown=${USER_UID}:${USER_GID} --from=cloud-plugins /app/packages/plugins/sandbox-providers /app/packages/plugins/sandbox-providers
-RUN dangling="$(find /app -xtype l -print | head -n 20)"; \
-  if [ -n "$dangling" ]; then echo "ERROR: dangling links in /app:" >&2; echo "$dangling" >&2; exit 1; fi
