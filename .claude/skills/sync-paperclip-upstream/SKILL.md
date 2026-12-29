@@ -59,8 +59,11 @@ The script prints the PR URL, but in short:
    upstream since this was written) and review the diff.
 2. Let `docker-transit9.yml` build the PR's head commit (or merge and let
    it build on push to `transit9/master`) before trusting the sync.
-3. Merge the PR yourself — confirm with the user before merging, since
-   that's the step that actually changes what gets built and deployed.
+3. Merge the PR yourself using **Rebase and merge** (`gh pr merge --rebase`)
+   — never squash (see "Why rebase-merge, not squash" below; squash is
+   disabled repo-wide on this fork specifically so this can't happen by
+   accident). Confirm with the user before merging, since that's the step
+   that actually changes what gets built and deployed.
 4. Update local `transit9/master` to match: `git checkout transit9/master &&
    git fetch origin --quiet && git reset --hard origin/transit9/master`, then delete the
    local scratch branch (`git branch -D sync/upstream-<date>`).
@@ -93,6 +96,27 @@ conflicts in files transit9 never touched.
 `.upstream-sync-base` fixes this: it's the exact upstream SHA this branch
 is known to be caught up to, written by this script after every
 successful sync, so there's no ancestry inference to get wrong.
+
+## Why rebase-merge, not squash
+
+Squash-merging a sync PR into `transit9/master` would quietly reintroduce
+the exact bug described above, one generation later: the rebase step
+correctly produces commits whose real parent is the new `upstream/master`
+tip, but squashing that PR collapses them into one commit whose parent is
+`transit9/master`'s *old* (pre-sync) tip instead -- discarding the branch's
+only link to upstream's actual commit graph. `.upstream-sync-base` would
+keep getting bumped to a value that's no longer a real ancestor, and the
+next sync's rebase would silently fall back to replaying the entire
+customization stack again, exactly like the Azure DevOps predecessor did.
+
+This isn't hypothetical: `transit9/master` itself had to be rebuilt from
+scratch on 2026-12-29 because of this (see git history around that date).
+Squash is disabled repo-wide on this fork (`gh api repos/rolandtritsch/
+paperclip` -- `allow_squash_merge: false`) specifically so this can't
+happen again by accident. A plain merge commit would also preserve the
+ancestry (via its second parent) but adds a bubble for no benefit on a
+solo-maintained branch -- rebase-merge keeps history linear, matching
+"Why rebase, not merge" below.
 
 ## Why rebase, not merge
 
