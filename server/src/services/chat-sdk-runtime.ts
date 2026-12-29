@@ -1040,8 +1040,11 @@ function trustedTeamsServiceUrl(
     !/%[0-9a-f]{2}/i.test(rawValue) &&
     isCanonicalTeamsConnectorPath(rawParsed.pathname);
   if (officialHost || normalized === configuredApiUrl) return normalized;
+  // Host and path are Microsoft's own routing infrastructure, not user
+  // content -- safe to log and essential for diagnosing a legitimate but
+  // unrecognized Bot Connector host/path shape.
   throw new TeamsServiceUrlValidationError(
-    "Teams destination contains an untrusted service URL",
+    `Teams destination contains an untrusted service URL (host=${parsed.hostname}, path=${rawParsed.pathname})`,
   );
 }
 
