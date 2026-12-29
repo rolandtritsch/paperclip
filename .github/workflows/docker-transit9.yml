@@ -1,0 +1,44 @@
+name: Docker (transit9)
+
+# Builds and publishes the transit9 image to GHCR. Replaces the Azure
+# Pipeline + ACR build that used to run from the Azure DevOps import of this
+# repo (OS.Paperclip) -- that repo required a self-hosted 256GB-disk agent
+# because a plain `docker build` export step exhausted a hosted agent's
+# ~10GB disk. `buildx --push` here streams layers straight to the registry
+# instead of exporting locally, so this starts on a regular hosted runner;
+# switch to a self-hosted runner only if that turns out not to be enough.
+on:
+  push:
+    branches:
+      - transit9
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: docker-transit9-${{ github.sha }}
+  cancel-in-progress: false
+
+jobs:
+  build-and-push:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@37fe631027851001ddb9b187196cc803df7f5f0e # v4
+
+      - name: Login to GitHub Container Registry
+        uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f # v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.repository_owner }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push
+        run: ./scripts/docker-build-ghcr.sh --push

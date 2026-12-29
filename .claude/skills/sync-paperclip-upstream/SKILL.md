@@ -2,33 +2,32 @@
 name: sync-paperclip-upstream
 description: >
   Pull the latest commits from github.com/paperclipai/paperclip and rebase
-  transit9's own customization commits (Entra SSO login, ACR build pipeline,
-  build-commit stamping, CI tweaks) on top of them, via scripts/sync-upstream.sh.
-  Use when asked to sync, update, or pull the latest from upstream Paperclip,
-  or to rebase transit9's changes on top of the current Paperclip master.
+  transit9's own customization commits (Entra SSO login, GHCR build
+  workflow, build-commit stamping, CI tweaks) on top of them, via
+  scripts/sync-upstream.sh. Use when asked to sync, update, or pull the
+  latest from upstream Paperclip, or to rebase transit9's changes on top of
+  the current Paperclip master.
 ---
 
 # Sync Paperclip with upstream
 
-This repo (`transit9.visualstudio.com/.../OS/_git/paperclip`) is a
-near-complete mirror of the upstream project at
-`github.com/paperclipai/paperclip` — it carries that project's full
-history and thousands of its own internal branches. Transit9's own
-changes are a small, contiguous stack of commits sitting at the tip of
-`master` (currently 18: Entra ID SSO login, the Azure Pipeline + ACR
-build/push, build-commit stamping on the login/settings pages, a couple
-of CI tweaks, and this sync tooling itself).
+This repo (`github.com/rolandtritsch/paperclip`) is a fork of
+`github.com/paperclipai/paperclip`, carrying that project's full history.
+Transit9's own changes live on the `transit9` branch — a small, contiguous
+stack of commits on top of wherever upstream was last synced to (not on
+`master`, which tracks upstream only and carries the fork owner's own
+unrelated personal customizations).
 
-`master` has a branch policy requiring PRs — direct pushes (including
-force-pushes) are rejected with `TF402455`, and only squash merges are
-allowed. See [[create-pr]] in the transit9 workspace skills for the
-general pattern this follows.
+There's no server-side branch policy forcing PRs on `transit9` the way the
+old Azure DevOps mirror enforced one on its `master` (`TF402455` on direct
+pushes), but this still goes through a PR so the diff gets reviewed and
+`docker-transit9.yml` builds it before it merges.
 
-Rather than merging upstream in weekly (which would interleave
-transit9's commits with thousands of unrelated upstream ones and make
-the "what did we actually change" diff balloon), this rebases transit9's
-commit stack onto the new upstream tip each time, keeping it a constant,
-reviewable size.
+Rather than merging upstream in weekly (which would interleave transit9's
+commits with thousands of unrelated upstream ones and make the "what did
+we actually change" diff balloon), this rebases transit9's commit stack
+onto the new upstream tip each time, keeping it a constant, reviewable
+size.
 
 ## Running a sync
 
@@ -37,47 +36,63 @@ reviewable size.
 ```
 
 The script:
-1. Requires a clean working tree, on `master`, in sync with
-   `origin/master` — fails fast otherwise rather than guessing.
+1. Requires a clean working tree, on `transit9`, in sync with
+   `origin/transit9` — fails fast otherwise rather than guessing.
 2. Adds the `upstream` remote (`github.com/paperclipai/paperclip`) on
    first run only.
-3. Fetches `upstream`, finds the correct rebase base
-   (`git merge-base master upstream/master` — falls back to the known
-   bootstrap commit `f4b6297572` only if no shared history exists yet,
-   which should only matter on the very first run ever), and rebases
-   transit9's commits onto `upstream/master` on a scratch branch named
-   `sync/upstream-<date>`. `master` itself is never touched by the
-   rebase, so a conflict never leaves it in a half-rebased state.
-4. On a clean rebase, prompts before pushing the scratch branch and
-   opening a PR against `master` via `az repos pr create` (requires
-   `az devops configure --defaults
-   organization=https://dev.azure.com/transit9` to already be set up —
-   see [[az-access]]). It does **not** complete/merge the PR.
+3. Fetches `upstream` and rebases transit9's commits onto `upstream/master`
+   on a scratch branch named `sync/upstream-<date>`, using the exact
+   upstream SHA recorded in `.upstream-sync-base` as the rebase base (see
+   "Why a tracked base file, not merge-base" below). `transit9` itself is
+   never touched by the rebase, so a conflict never leaves it in a
+   half-rebased state.
+4. On a clean rebase, bumps `.upstream-sync-base` to the new upstream SHA
+   as its own commit, then prompts before pushing the scratch branch and
+   opening a PR against `transit9` via `gh pr create`. It does **not**
+   merge the PR.
 
 ## After the PR is opened
 
-The script prints the PR number and the completion command, but in
-short:
+The script prints the PR URL, but in short:
 1. Build/smoke-test the branch (e.g. `pnpm install && pnpm build`, or
    whatever `CONTRIBUTING.md` currently specifies — it may have changed
    upstream since this was written) and review the diff.
-2. Complete the PR with a squash merge (required by `master`'s branch
-   policy) and delete the source branch:
-   `az repos pr update --id <id> --status completed --squash true
-   --delete-source-branch true`. Confirm with the user before
-   completing — merging into `master` is the step that actually changes
-   what gets deployed.
-3. Update local `master` to match: `git checkout master && git fetch
-   origin --quiet && git reset --hard origin/master`, then delete the
+2. Let `docker-transit9.yml` build the PR's head commit (or merge and let
+   it build on push to `transit9`) before trusting the sync.
+3. Merge the PR yourself — confirm with the user before merging, since
+   that's the step that actually changes what gets built and deployed.
+4. Update local `transit9` to match: `git checkout transit9 && git fetch
+   origin --quiet && git reset --hard origin/transit9`, then delete the
    local scratch branch (`git branch -D sync/upstream-<date>`).
 
 ## On conflicts
 
 The script leaves the conflicted scratch branch in place and exits
-non-zero, without pushing or opening a PR. Resolve conflicts normally
-(`git status`, fix, `git add`, `git rebase --continue`), then pick back
-up at the build/push/PR steps above by hand. `master` remains untouched
-throughout, so there's no need to recover anything there.
+non-zero, without pushing, bumping the baseline, or opening a PR. Resolve
+conflicts normally (`git status`, fix, `git add`, `git rebase --continue`),
+then pick back up at the baseline-bump/build/push/PR steps above by hand.
+`transit9` remains untouched throughout, so there's no need to recover
+anything there.
+
+## Why a tracked base file, not merge-base
+
+The predecessor of this branch (`OS.Paperclip` on Azure DevOps) computed
+the rebase base as `git merge-base master upstream/master`, falling back
+to a hardcoded bootstrap commit only if no shared history existed yet. In
+practice that fallback fired on *every* sync, not just the first: that
+repo's branch policy required every sync PR to land as a squash merge,
+which manufactures a new commit object with no real shared ancestry with
+upstream's commits. So `merge-base` kept resolving back to the original
+bootstrap commit instead of the upstream tip actually last synced to, and
+each "sync" silently replayed the *entire* historical diff instead of just
+what changed since last time. That went unnoticed because a full rebase
+against a stale base still mostly worked — until this branch was migrated
+onto a newer upstream tip and the stale base produced dozens of add/add
+conflicts in files transit9 never touched.
+
+`.upstream-sync-base` fixes this: it's the exact upstream SHA this branch
+is known to be caught up to, written by this script after every
+successful sync, so there's no ancestry inference to get wrong.
 
 ## Why rebase, not merge
 

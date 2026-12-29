@@ -1,17 +1,14 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Rebases transit9's own customization commits (Entra SSO login, ACR build
-# pipeline, build-commit stamping, CI tweaks -- currently 18 commits) on top
-# of the latest github.com/paperclipai/paperclip master, without dragging
-# that project's own ~9,300-commit history into a merge each time.
+# Rebases transit9's own customization commits (Entra SSO login, GHCR build
+# workflow, build-commit stamping, CI tweaks) on top of the latest
+# github.com/paperclipai/paperclip master, without dragging that project's
+# own ~9,300-commit history into a merge each time.
 #
-# `master` has a branch policy requiring PRs (direct pushes, including
-# force-pushes, are rejected with TF402455), so this pushes the rebased
-# result to a scratch branch (sync/upstream-<date>) and opens a PR against
-# master via `az repos pr create` -- it does NOT complete/merge the PR.
-# Build/smoke-test and review the diff, then complete it yourself (squash
-# merge is required by a branch policy on master; see the printed command).
+# `transit9` is a regular branch on this fork (github.com/rolandtritsch/
+# paperclip) -- there's no server-side policy forcing PRs here, but this
+# still goes through one so the diff gets reviewed before it ships an image.
 #
 # Usage:
 #   ./scripts/sync-upstream.sh
@@ -19,17 +16,25 @@ set -euo pipefail
 # First run only: adds a git remote named `upstream` pointing at
 # https://github.com/paperclipai/paperclip.git.
 #
-# Requires: az CLI logged in, with
-#   az devops configure --defaults organization=https://dev.azure.com/transit9
+# Requires: `gh` CLI logged in (`gh auth status`).
 
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
-# The last pure-upstream commit before transit9's first customization commit
-# (dab7673027, "Merged PR 460: Add Microsoft Entra ID SSO as a login
-# option"). Only used to bootstrap the very first sync, before `master`
-# shares any fetched history with `upstream` -- every sync after that
-# derives the base itself via `git merge-base`.
-BOOTSTRAP_BASE="f4b6297572"
+# Deliberately NOT `git merge-base transit9 upstream/master`: every prior
+# sync on the Azure DevOps predecessor of this branch was squash-merged
+# (its branch policy required it), which manufactures a new commit object
+# with no shared ancestry with upstream's real commits. That silently
+# broke merge-base on every sync after the first -- it kept resolving back
+# to the original bootstrap commit instead of the upstream tip actually
+# last synced to, so each "sync" replayed the full historical diff instead
+# of just the commits since last time. Confirmed the hard way migrating
+# this branch onto a newer upstream tip (see git history around the
+# transit9 branch's creation).
+#
+# This file is the fix: it's the exact upstream/master SHA this branch is
+# known to be caught up to, updated by this script after every successful
+# sync -- no ancestry inference needed.
+BASE_FILE=".upstream-sync-base"
 
 if [ -n "$(git status --porcelain)" ]; then
   echo "error: working tree is not clean -- commit, stash, or discard changes first" >&2
@@ -37,16 +42,22 @@ if [ -n "$(git status --porcelain)" ]; then
 fi
 
 current_branch="$(git rev-parse --abbrev-ref HEAD)"
-if [ "$current_branch" != "master" ]; then
-  echo "error: expected to be on master, currently on '$current_branch'" >&2
+if [ "$current_branch" != "transit9" ]; then
+  echo "error: expected to be on transit9, currently on '$current_branch'" >&2
   exit 1
 fi
 
 git fetch origin --quiet
-if [ "$(git rev-parse master)" != "$(git rev-parse origin/master)" ]; then
-  echo "error: local master is not in sync with origin/master -- pull first" >&2
+if [ "$(git rev-parse transit9)" != "$(git rev-parse origin/transit9)" ]; then
+  echo "error: local transit9 is not in sync with origin/transit9 -- pull first" >&2
   exit 1
 fi
+
+if [ ! -f "$BASE_FILE" ]; then
+  echo "error: $BASE_FILE is missing -- this branch has no recorded sync baseline" >&2
+  exit 1
+fi
+base="$(tr -d '[:space:]' < "$BASE_FILE")"
 
 if ! git remote get-url upstream >/dev/null 2>&1; then
   echo "Adding upstream remote (github.com/paperclipai/paperclip)"
@@ -56,13 +67,8 @@ fi
 echo "Fetching upstream..."
 git fetch upstream --quiet
 
-base="$(git merge-base master upstream/master || true)"
-if [ -z "$base" ]; then
-  echo "No shared history with upstream yet -- using bootstrap base $BOOTSTRAP_BASE"
-  base="$BOOTSTRAP_BASE"
-fi
-
-if [ "$base" = "$(git rev-parse upstream/master)" ]; then
+new_upstream="$(git rev-parse upstream/master)"
+if [ "$base" = "$new_upstream" ]; then
   echo "Already up to date with upstream/master ($base) -- nothing to do."
   exit 0
 fi
@@ -73,19 +79,28 @@ if git rev-parse --verify --quiet "$scratch_branch" >/dev/null; then
   exit 1
 fi
 
-echo "Replaying $(git rev-list --count "$base"..master) transit9 commit(s) onto upstream/master..."
-git checkout -b "$scratch_branch" master --quiet
+echo "Replaying $(git rev-list --count "$base"..transit9) transit9 commit(s) onto upstream/master..."
+git checkout -b "$scratch_branch" transit9 --quiet
 if ! git rebase --onto upstream/master "$base" "$scratch_branch"; then
   echo
-  echo "Rebase stopped with conflicts on '$scratch_branch'. master is untouched." >&2
+  echo "Rebase stopped with conflicts on '$scratch_branch'. transit9 is untouched." >&2
   echo "Resolve conflicts, 'git add' the fixed files, then 'git rebase --continue'." >&2
   echo "Once the rebase finishes cleanly, re-run this script's remaining steps by hand:" >&2
   echo "  pnpm install && pnpm build   # or whatever CONTRIBUTING.md currently specifies" >&2
+  echo "  echo ${new_upstream} > ${BASE_FILE} && git add ${BASE_FILE}" >&2
+  echo "  git commit --amend --no-edit   # fold the baseline bump into the last replayed commit" >&2
   echo "  git push -u origin $scratch_branch" >&2
-  echo "  az repos pr create --title \"Sync with upstream paperclip ($(date +%Y-%m-%d))\" \\" >&2
-  echo "    --source-branch $scratch_branch --target-branch master --project OS --repository paperclip" >&2
+  echo "  gh pr create --title \"Sync with upstream paperclip ($(date +%Y-%m-%d))\" \\" >&2
+  echo "    --base transit9 --head $scratch_branch" >&2
   exit 1
 fi
+
+# Record the new baseline as its own commit on the scratch branch, so the
+# PR diff shows exactly what moved: this one-line bump plus the replayed
+# commits above it.
+echo "$new_upstream" > "$BASE_FILE"
+git add "$BASE_FILE"
+git commit -m "Bump upstream sync baseline to $(git rev-parse --short "$new_upstream")" --quiet
 
 echo
 echo "Rebase complete on '$scratch_branch'. Replayed commits:"
@@ -93,28 +108,26 @@ git log --oneline "upstream/master..$scratch_branch"
 
 echo
 echo "Build/smoke-test before pushing, e.g.: pnpm install && pnpm build"
-read -r -p "Push '$scratch_branch' and open a PR against master now? [y/N] " confirm
+read -r -p "Push '$scratch_branch' and open a PR against transit9 now? [y/N] " confirm
 if [ "$confirm" != "y" ] && [ "$confirm" != "Y" ]; then
   echo "Stopping. Push and open the PR yourself when ready:"
   echo "  git push -u origin $scratch_branch"
-  echo "  az repos pr create --title \"Sync with upstream paperclip ($(date +%Y-%m-%d))\" \\"
-  echo "    --source-branch $scratch_branch --target-branch master --project OS --repository paperclip"
+  echo "  gh pr create --title \"Sync with upstream paperclip ($(date +%Y-%m-%d))\" \\"
+  echo "    --base transit9 --head $scratch_branch"
   exit 0
 fi
 
 git push -u origin "$scratch_branch"
-pr_id="$(az repos pr create \
+pr_url="$(gh pr create \
   --title "Sync with upstream paperclip ($(date +%Y-%m-%d))" \
-  --description "Rebases transit9's customization commits onto upstream/master ($(git rev-parse --short upstream/master)). See scripts/sync-upstream.sh / .claude/skills/sync-paperclip-upstream." \
-  --source-branch "$scratch_branch" --target-branch master \
-  --project OS --repository paperclip \
-  --query pullRequestId -o tsv)"
+  --body "Rebases transit9's customization commits onto upstream/master ($(git rev-parse --short "$new_upstream")). See scripts/sync-upstream.sh / .claude/skills/sync-paperclip-upstream." \
+  --base transit9 --head "$scratch_branch")"
 
 echo
-echo "Opened PR #$pr_id."
-echo "master requires squash-merge PRs (branch policy) -- once reviewed/built, complete it with:"
-echo "  az repos pr update --id $pr_id --status completed --squash true --delete-source-branch true"
+echo "Opened $pr_url"
+echo "Review the build (docker-transit9.yml also runs on this branch's pushes once merged),"
+echo "then merge it yourself -- this script never merges a PR."
 echo
-echo "After it completes, update your local master:"
-echo "  git checkout master && git fetch origin --quiet && git reset --hard origin/master"
+echo "After it merges, update your local transit9:"
+echo "  git checkout transit9 && git fetch origin --quiet && git reset --hard origin/transit9"
 echo "  git branch -D $scratch_branch"
