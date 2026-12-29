@@ -13,12 +13,12 @@ description: >
 
 This repo (`github.com/rolandtritsch/paperclip`) is a fork of
 `github.com/paperclipai/paperclip`, carrying that project's full history.
-Transit9's own changes live on the `transit9` branch — a small, contiguous
+Transit9's own changes live on the `transit9/master` branch — a small, contiguous
 stack of commits on top of wherever upstream was last synced to (not on
 `master`, which tracks upstream only and carries the fork owner's own
 unrelated personal customizations).
 
-There's no server-side branch policy forcing PRs on `transit9` the way the
+There's no server-side branch policy forcing PRs on `transit9/master` the way the
 old Azure DevOps mirror enforced one on its `master` (`TF402455` on direct
 pushes), but this still goes through a PR so the diff gets reviewed and
 `docker-transit9.yml` builds it before it merges.
@@ -36,19 +36,19 @@ size.
 ```
 
 The script:
-1. Requires a clean working tree, on `transit9`, in sync with
-   `origin/transit9` — fails fast otherwise rather than guessing.
+1. Requires a clean working tree, on `transit9/master`, in sync with
+   `origin/transit9/master` — fails fast otherwise rather than guessing.
 2. Adds the `upstream` remote (`github.com/paperclipai/paperclip`) on
    first run only.
 3. Fetches `upstream` and rebases transit9's commits onto `upstream/master`
    on a scratch branch named `sync/upstream-<date>`, using the exact
    upstream SHA recorded in `.upstream-sync-base` as the rebase base (see
-   "Why a tracked base file, not merge-base" below). `transit9` itself is
+   "Why a tracked base file, not merge-base" below). `transit9/master` itself is
    never touched by the rebase, so a conflict never leaves it in a
    half-rebased state.
 4. On a clean rebase, bumps `.upstream-sync-base` to the new upstream SHA
    as its own commit, then prompts before pushing the scratch branch and
-   opening a PR against `transit9` via `gh pr create`. It does **not**
+   opening a PR against `transit9/master` via `gh pr create`. It does **not**
    merge the PR.
 
 ## After the PR is opened
@@ -58,11 +58,11 @@ The script prints the PR URL, but in short:
    whatever `CONTRIBUTING.md` currently specifies — it may have changed
    upstream since this was written) and review the diff.
 2. Let `docker-transit9.yml` build the PR's head commit (or merge and let
-   it build on push to `transit9`) before trusting the sync.
+   it build on push to `transit9/master`) before trusting the sync.
 3. Merge the PR yourself — confirm with the user before merging, since
    that's the step that actually changes what gets built and deployed.
-4. Update local `transit9` to match: `git checkout transit9 && git fetch
-   origin --quiet && git reset --hard origin/transit9`, then delete the
+4. Update local `transit9/master` to match: `git checkout transit9/master &&
+   git fetch origin --quiet && git reset --hard origin/transit9/master`, then delete the
    local scratch branch (`git branch -D sync/upstream-<date>`).
 
 ## On conflicts
@@ -71,7 +71,7 @@ The script leaves the conflicted scratch branch in place and exits
 non-zero, without pushing, bumping the baseline, or opening a PR. Resolve
 conflicts normally (`git status`, fix, `git add`, `git rebase --continue`),
 then pick back up at the baseline-bump/build/push/PR steps above by hand.
-`transit9` remains untouched throughout, so there's no need to recover
+`transit9/master` remains untouched throughout, so there's no need to recover
 anything there.
 
 ## Why a tracked base file, not merge-base

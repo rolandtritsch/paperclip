@@ -10,7 +10,7 @@ name: Docker (transit9)
 on:
   push:
     branches:
-      - transit9
+      - transit9/master
   workflow_dispatch:
 
 permissions: {}
